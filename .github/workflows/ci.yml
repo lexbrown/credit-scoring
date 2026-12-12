@@ -1,0 +1,121 @@
+name: Test, build and publish
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: credit-scoring-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Path relative to the Git repository root. Use e.g. mlops/HW1/credit-scoring
+  # if the project lives inside an existing HSE repository.
+  PROJECT_DIR: .
+  IMAGE_REPOSITORY: credit-scoring
+
+jobs:
+  test-build-publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ env.PROJECT_DIR }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: ${{ env.PROJECT_DIR }}/requirements*.txt
+
+      - name: Verify model is in the repository
+        run: test -s models/credit_scoring.onnx
+
+      - name: Install test dependencies
+        run: |
+          python -m pip install -r requirements-dev.txt
+          python -m pip check
+
+      - name: Test the API
+        run: python -m pytest -q test_api.py
+
+      - name: Build the image
+        run: docker build --platform linux/amd64 -t credit-scoring:ci .
+
+      - name: Verify image size and platform
+        run: |
+          image_bytes=$(docker image inspect credit-scoring:ci --format '{{.Size}}')
+          image_platform=$(docker image inspect credit-scoring:ci --format '{{.Os}}/{{.Architecture}}')
+          printf 'Image size: %s bytes; platform: %s\n' "$image_bytes" "$image_platform"
+          test "$image_bytes" -lt 1000000000
+          test "$image_platform" = linux/amd64
+
+      - name: Start and test the container
+        run: |
+          docker run -d --name credit-scoring-ci -p 127.0.0.1:8000:8000 credit-scoring:ci
+          ready=0
+          for attempt in $(seq 1 30); do
+            if curl --silent --fail --max-time 2 http://127.0.0.1:8000/v2/health/ready > /dev/null; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then
+            docker logs credit-scoring-ci
+            exit 1
+          fi
+          python smoke_test.py --url http://127.0.0.1:8000
+
+      - name: Publish the tested image to Docker Hub
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ]; then
+            printf 'Configure DOCKERHUB_USERNAME and DOCKERHUB_TOKEN in repository Actions secrets.\n' >&2
+            exit 1
+          fi
+          image="docker.io/${DOCKERHUB_USERNAME}/${IMAGE_REPOSITORY}"
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login docker.io --username "$DOCKERHUB_USERNAME" --password-stdin
+          docker tag credit-scoring:ci "$image:sha-$GITHUB_SHA"
+          docker tag credit-scoring:ci "$image:latest"
+          docker push "$image:sha-$GITHUB_SHA"
+          docker push "$image:latest"
+
+          # Check that the registry manifest can be pulled without credentials.
+          anonymous_config=$(mktemp -d)
+          docker --config "$anonymous_config" pull "$image:sha-$GITHUB_SHA"
+          rm -rf "$anonymous_config"
+
+          {
+            printf '## Published image\n\n'
+            printf 'Commit image: `%s:sha-%s`\n\n' "$image" "$GITHUB_SHA"
+            printf 'Latest image: `%s:latest`\n\n' "$image"
+            printf 'Anonymous pull succeeded.\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Show logs and remove the test container
+        if: always()
+        run: |
+          docker logs credit-scoring-ci || true
+          docker rm -f credit-scoring-ci || true
+
+      - name: Log out of Docker Hub
+        if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: docker logout docker.io

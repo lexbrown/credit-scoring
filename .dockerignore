@@ -1,0 +1,8 @@
+# Include only the files needed to build and run this service.
+**
+!Dockerfile
+!.dockerignore
+!requirements.txt
+!app.py
+!models/
+!models/credit_scoring.onnx

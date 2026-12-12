@@ -1,0 +1,30 @@
+{
+  "model_name": "credit-scoring",
+  "model_version": "1",
+  "outputs": [
+    {
+      "name": "probabilities",
+      "shape": [
+        1,
+        2
+      ],
+      "datatype": "FP32",
+      "data": [
+        0.007882850244641304,
+        0.992117166519165
+      ]
+    },
+    {
+      "name": "label",
+      "shape": [
+        1,
+        1
+      ],
+      "datatype": "INT64",
+      "data": [
+        1
+      ]
+    }
+  ],
+  "id": "example-1"
+}

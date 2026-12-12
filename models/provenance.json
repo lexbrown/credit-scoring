@@ -1,0 +1,23 @@
+{
+  "source_repo": "waelGabsi01/loan-approval-prediction",
+  "revision": "5def80b27b37c41a74a58cce82b2012b2d849684",
+  "source_sha256": {
+    "model.pkl": "85628033ae0e18b37957089bd58b6c40ea8d778b16294982723b5c885b6366c7",
+    "scaler.pkl": "6bede0f19402c1f116629cde037369daaef0a208da8a0ba69c7752984a995bfb"
+  },
+  "feature_order": [
+    "no_of_dependents",
+    "education",
+    "self_employed",
+    "income_annum",
+    "loan_amount",
+    "loan_term",
+    "cibil_score",
+    "Assets"
+  ],
+  "original_sklearn_version": "1.9.1",
+  "onnx_sha256": "8bb7f070b1c8b45e222b972e736dd51d79bbae3dc3eb80894c538895cdc0aed3",
+  "comparison_rows": 2000,
+  "max_probability_absolute_error": 2.9749185337379913e-08,
+  "labels_match": true
+}
