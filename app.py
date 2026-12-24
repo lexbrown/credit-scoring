@@ -17,6 +17,8 @@ from onnx.reference import ReferenceEvaluator
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from feature_store import InvalidFeatures, MissingCustomer, StoreUnavailable, load_features
+
 MODEL_NAME = os.getenv("MODEL_NAME", "credit-scoring")
 MODEL_VERSION = os.getenv("MODEL_VERSION", "1")
 MODEL_PATH = Path(os.getenv(
@@ -43,9 +45,22 @@ class RequestedOutput(ProtocolObject):
     name: Literal["probabilities", "label"]
 
 
+class CustomerIdTensor(ProtocolObject):
+    name: Literal["customer_id"]
+    shape: Annotated[list[StrictInt], Field(min_length=1, max_length=1)]
+    datatype: Literal["BYTES"]
+    data: Annotated[
+        list[Annotated[StrictStr, Field(min_length=1, max_length=64)]],
+        Field(min_length=1, max_length=MAX_BATCH),
+    ]
+
+
 class InferenceRequest(ProtocolObject):
     id: StrictStr | None = None
-    inputs: Annotated[list[InputTensor], Field(min_length=1, max_length=1)]
+    inputs: Annotated[
+        list[Annotated[InputTensor | CustomerIdTensor, Field(discriminator="name")]],
+        Field(min_length=1, max_length=1),
+    ]
     outputs: Annotated[list[RequestedOutput], Field(max_length=2)] | None = None
 
 
@@ -198,7 +213,25 @@ def parse_features(tensor):
 @app.post("/v2/models/{model_name}/versions/{model_version}/infer")
 def infer(body: InferenceRequest, request: Request, model_name: str, model_version: str | None = None):
     require_model(request, model_name, model_version)
-    features = parse_features(body.inputs[0])
+    tensor = body.inputs[0]
+    if isinstance(tensor, CustomerIdTensor):
+        batch = tensor.shape[0]
+        if not 1 <= batch <= MAX_BATCH or len(tensor.data) != batch or any(not value.strip() for value in tensor.data):
+            raise HTTPException(400, "Expected N customer IDs with shape [N]")
+        try:
+            rows = load_features(tensor.data, request.app.state.feature_order)
+        except MissingCustomer:
+            raise HTTPException(404, "Unknown customer ID") from None
+        except InvalidFeatures:
+            raise HTTPException(503, "Customer record has invalid model features") from None
+        except StoreUnavailable:
+            raise HTTPException(503, "Feature store is unavailable") from None
+        try:
+            features = parse_features(InputTensor(name="features", datatype="FP32", shape=[batch, 8], data=rows))
+        except HTTPException:
+            raise HTTPException(503, "Customer record has invalid FP32 features") from None
+    else:
+        features = parse_features(tensor)
     names = [item.name for item in body.outputs] if body.outputs is not None else ["probabilities", "label"]
     if len(set(names)) != len(names):
         raise HTTPException(400, "Requested output names must be unique")

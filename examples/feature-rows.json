@@ -1,0 +1,6 @@
+{
+  "customer_id": "1001",
+  "feature_order": ["no_of_dependents", "education", "self_employed", "income_annum", "loan_amount", "loan_term", "cibil_score", "Assets"],
+  "before": [2, 1, 0, 5000000, 10000000, 10, 750, 20000000],
+  "after": [0, 0, 1, 2000000, 15000000, 20, 350, 1000000]
+}

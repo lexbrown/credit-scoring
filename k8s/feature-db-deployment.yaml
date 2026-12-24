@@ -1,0 +1,47 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: feature-db
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: feature-db
+  template:
+    metadata:
+      labels:
+        app: feature-db
+    spec:
+      containers:
+        - name: redis
+          image: redis:7.4.7-alpine
+          command: [sh, -ec]
+          args:
+            - exec redis-server --save '' --appendonly no --maxmemory 64mb --maxmemory-policy noeviction --requirepass "$REDIS_PASSWORD"
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: inference-db
+                  key: REDIS_PASSWORD
+          ports:
+            - name: redis
+              containerPort: 6379
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          readinessProbe:
+            exec:
+              command: [sh, -ec, 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ping | grep -q "^PONG$"']
+            periodSeconds: 2
+            timeoutSeconds: 2
+          livenessProbe:
+            exec:
+              command: [sh, -ec, 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ping | grep -q "^PONG$"']
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 2

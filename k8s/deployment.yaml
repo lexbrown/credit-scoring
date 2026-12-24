@@ -16,8 +16,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: inference
-          # This tag will be built and published in step 5.
-          image: docker.io/lexkaurow/credit-scoring:hw2-1
+          image: docker.io/lexkaurow/credit-scoring:hw2-3
           imagePullPolicy: Always
           ports:
             - name: http
@@ -33,6 +32,21 @@ spec:
                 configMapKeyRef:
                   name: inference-config
                   key: MODEL_PATH
+            - name: REDIS_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: inference-config
+                  key: REDIS_HOST
+            - name: REDIS_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: inference-config
+                  key: REDIS_PORT
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: inference-db
+                  key: REDIS_PASSWORD
           resources:
             requests:
               cpu: 100m

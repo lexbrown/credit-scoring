@@ -5,3 +5,5 @@ metadata:
 data:
   MODEL_NAME: credit-scoring
   MODEL_PATH: /models/credit_scoring.onnx
+  REDIS_HOST: feature-db
+  REDIS_PORT: '6379'

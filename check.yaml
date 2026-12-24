@@ -1,4 +1,17 @@
 transport: http
 port: 8000
 request: examples/request.json
-updateImage: docker.io/lexkaurow/credit-scoring:hw2-2
+updateImage: docker.io/lexkaurow/credit-scoring:hw2-4
+hpa: true
+db:
+  deployment: feature-db
+  keys:
+    - REDIS_PASSWORD
+  mutate:
+    - sh
+    - -ec
+    - 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli -p "${REDIS_PORT:-6379}" HSET credit:1001 no_of_dependents 0 education 0 self_employed 1 income_annum 2000000 loan_amount 15000000 loan_term 20 cibil_score 350 Assets 1000000'
+  request: examples/feature-request.json
+  output: label
+  before: [1]
+  after: [0]

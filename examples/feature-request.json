@@ -1,0 +1,5 @@
+{
+  "id": "feature-test",
+  "inputs": [{"name": "customer_id", "shape": [1], "datatype": "BYTES", "data": ["1001"]}],
+  "outputs": [{"name": "label"}]
+}

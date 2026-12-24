@@ -15,22 +15,30 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Path relative to the Git repository root. Use e.g. mlops/HW1/credit-scoring
-  # if the project lives inside an existing HSE repository.
   PROJECT_DIR: .
   IMAGE_REPOSITORY: credit-scoring
-  IMAGE_VERSION: hw2-2
-  BUILD_MODEL_VERSION: '2'
 
 jobs:
   test-build-publish:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image_tag: hw2-3
+            model_version: '1'
+          - image_tag: hw2-4
+            model_version: '2'
+    env:
+      IMAGE_VERSION: ${{ matrix.image_tag }}
+      BUILD_MODEL_VERSION: ${{ matrix.model_version }}
+      # Disposable database credentials used only inside this CI job.
+      TEST_REDIS_PASSWORD: ci-temporary-redis-password
     defaults:
       run:
         shell: bash
         working-directory: ${{ env.PROJECT_DIR }}
-
     steps:
       - name: Check out source
         uses: actions/checkout@v6
@@ -44,16 +52,12 @@ jobs:
           cache: pip
           cache-dependency-path: ${{ env.PROJECT_DIR }}/requirements*.txt
 
-      - name: Verify model is in the repository
-        run: test -s models/credit_scoring.onnx
-
-      - name: Install test dependencies
+      - name: Install dependencies and test the API
         run: |
+          test -s models/credit_scoring.onnx
           python -m pip install -r requirements-dev.txt
           python -m pip check
-
-      - name: Test the API
-        run: python -m pytest -q
+          python -m pytest -q
 
       - name: Build the image
         run: docker build --platform linux/amd64 --build-arg MODEL_VERSION="$BUILD_MODEL_VERSION" -t credit-scoring:ci .
@@ -66,22 +70,31 @@ jobs:
           test "$image_bytes" -lt 1000000000
           test "$image_platform" = linux/amd64
 
-      - name: Start and test the container
+      - name: Start Redis and the inference container
         run: |
-          docker run -d --name credit-scoring-ci -p 127.0.0.1:8000:8000 credit-scoring:ci
+          docker network create credit-scoring-ci
+          docker run -d --name feature-db-ci --network credit-scoring-ci \
+            --env REDIS_PASSWORD="$TEST_REDIS_PASSWORD" redis:7.4.7-alpine \
+            sh -ec 'exec redis-server --save "" --appendonly no --requirepass "$REDIS_PASSWORD"'
+          docker run -d --name credit-scoring-ci --network credit-scoring-ci \
+            -p 127.0.0.1:8000:8000 --env REDIS_HOST=feature-db-ci \
+            --env REDIS_PASSWORD="$TEST_REDIS_PASSWORD" credit-scoring:ci
           ready=0
-          for attempt in $(seq 1 30); do
+          for attempt in $(seq 1 60); do
             if curl --silent --fail --max-time 2 http://127.0.0.1:8000/v2/health/ready > /dev/null; then
               ready=1
               break
             fi
             sleep 1
           done
-          if [ "$ready" -ne 1 ]; then
-            docker logs credit-scoring-ci
-            exit 1
-          fi
-          python smoke_test.py --url http://127.0.0.1:8000 --model-version "$BUILD_MODEL_VERSION"
+          test "$ready" -eq 1
+
+      - name: Verify ordinary and database-backed inference
+        run: |
+          docker exec credit-scoring-ci python seed_features.py --state before
+          python smoke_test.py --url http://127.0.0.1:8000 --model-version "$BUILD_MODEL_VERSION" --feature-label 1
+          docker exec credit-scoring-ci python seed_features.py --state after
+          python smoke_test.py --url http://127.0.0.1:8000 --model-version "$BUILD_MODEL_VERSION" --feature-label 0
 
       - name: Publish the tested image to Docker Hub
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/hw2'
@@ -94,29 +107,29 @@ jobs:
             exit 1
           fi
           image="docker.io/${DOCKERHUB_USERNAME}/${IMAGE_REPOSITORY}"
+          commit_tag="hw2-v${BUILD_MODEL_VERSION}-sha-${GITHUB_SHA}"
           printf '%s' "$DOCKERHUB_TOKEN" | docker login docker.io --username "$DOCKERHUB_USERNAME" --password-stdin
-          docker tag credit-scoring:ci "$image:hw2-sha-$GITHUB_SHA"
+          docker tag credit-scoring:ci "$image:$commit_tag"
           docker tag credit-scoring:ci "$image:$IMAGE_VERSION"
-          docker push "$image:hw2-sha-$GITHUB_SHA"
+          docker push "$image:$commit_tag"
           docker push "$image:$IMAGE_VERSION"
-
-          # Check that the registry manifest can be pulled without credentials.
           anonymous_config=$(mktemp -d)
-          docker --config "$anonymous_config" pull "$image:hw2-sha-$GITHUB_SHA"
+          docker --config "$anonymous_config" pull "$image:$commit_tag"
           rm -rf "$anonymous_config"
-
           {
             printf '## Published image\n\n'
-            printf 'Commit image: `%s:hw2-sha-%s`\n\n' "$image" "$GITHUB_SHA"
+            printf 'Commit image: `%s:%s`\n\n' "$image" "$commit_tag"
             printf 'HW2 image: `%s:%s`\n\n' "$image" "$IMAGE_VERSION"
-            printf 'Anonymous pull succeeded.\n'
+            printf 'MODEL_VERSION=%s. Redis mutation and anonymous pull succeeded.\n' "$BUILD_MODEL_VERSION"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Show logs and remove the test container
+      - name: Show logs and remove test containers
         if: always()
         run: |
           docker logs credit-scoring-ci || true
-          docker rm -f credit-scoring-ci || true
+          docker logs feature-db-ci || true
+          docker rm -f credit-scoring-ci feature-db-ci || true
+          docker network rm credit-scoring-ci || true
 
       - name: Log out of Docker Hub
         if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/hw2'

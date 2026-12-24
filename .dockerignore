@@ -4,5 +4,9 @@
 !.dockerignore
 !requirements.txt
 !app.py
+!feature_store.py
+!seed_features.py
+!examples/
+!examples/feature-rows.json
 !models/
 !models/credit_scoring.onnx

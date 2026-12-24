@@ -17,7 +17,8 @@ RUN python -m pip install --no-cache-dir --only-binary=:all: -r requirements.txt
 
 RUN useradd --create-home --uid 10001 appuser
 
-COPY --chown=appuser:appuser app.py ./app.py
+COPY --chown=appuser:appuser app.py feature_store.py seed_features.py ./
+COPY --chown=appuser:appuser examples/feature-rows.json ./examples/feature-rows.json
 COPY --chown=appuser:appuser models/credit_scoring.onnx ./models/credit_scoring.onnx
 
 ARG MODEL_VERSION=1

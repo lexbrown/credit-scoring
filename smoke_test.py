@@ -12,6 +12,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default="http://127.0.0.1:8000")
     parser.add_argument("--model-version", default="1")
+    parser.add_argument("--feature-label", type=int, choices=[0, 1])
     args = parser.parse_args()
     base = args.url.rstrip("/")
 
@@ -59,6 +60,14 @@ def main():
     assert status == 400 and "error" in result
     assert call(path, body)[0] == 200
     print("OK invalid request returns 400; next valid request succeeds")
+    if args.feature_label is not None:
+        feature_body = json.loads((Path(__file__).parent / "examples" / "feature-request.json").read_text())
+        status, feature_result = call(path, feature_body)
+        assert status == 200, feature_result
+        assert feature_result["model_version"] == args.model_version
+        labels = {item["name"]: item["data"] for item in feature_result["outputs"]}["label"]
+        assert labels == [args.feature_label], feature_result
+        print("OK Redis-backed inference: label", labels)
     print("All HTTP smoke checks passed.")
 
 
