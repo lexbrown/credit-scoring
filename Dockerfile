@@ -20,6 +20,9 @@ RUN useradd --create-home --uid 10001 appuser
 COPY --chown=appuser:appuser app.py ./app.py
 COPY --chown=appuser:appuser models/credit_scoring.onnx ./models/credit_scoring.onnx
 
+ARG MODEL_VERSION=1
+ENV MODEL_VERSION=${MODEL_VERSION}
+
 USER appuser
 
 EXPOSE 8000

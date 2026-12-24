@@ -4,3 +4,5 @@ __pycache__/
 .pytest_cache/
 models/*.pkl
 hw2-*.exe
+hw2-*.log
+hw2-*.json

@@ -1,3 +1,4 @@
 transport: http
 port: 8000
 request: examples/request.json
+updateImage: docker.io/lexkaurow/credit-scoring:hw2-2

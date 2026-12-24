@@ -19,7 +19,8 @@ env:
   # if the project lives inside an existing HSE repository.
   PROJECT_DIR: .
   IMAGE_REPOSITORY: credit-scoring
-  IMAGE_VERSION: hw2-1
+  IMAGE_VERSION: hw2-2
+  BUILD_MODEL_VERSION: '2'
 
 jobs:
   test-build-publish:
@@ -55,7 +56,7 @@ jobs:
         run: python -m pytest -q
 
       - name: Build the image
-        run: docker build --platform linux/amd64 -t credit-scoring:ci .
+        run: docker build --platform linux/amd64 --build-arg MODEL_VERSION="$BUILD_MODEL_VERSION" -t credit-scoring:ci .
 
       - name: Verify image size and platform
         run: |
@@ -80,7 +81,7 @@ jobs:
             docker logs credit-scoring-ci
             exit 1
           fi
-          python smoke_test.py --url http://127.0.0.1:8000
+          python smoke_test.py --url http://127.0.0.1:8000 --model-version "$BUILD_MODEL_VERSION"
 
       - name: Publish the tested image to Docker Hub
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/hw2'
