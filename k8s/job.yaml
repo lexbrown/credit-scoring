@@ -1,0 +1,64 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: model-download
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app: model-download
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: download
+          image: python:3.12.12-slim-bookworm
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: MODEL_PATH
+              valueFrom:
+                configMapKeyRef:
+                  name: inference-config
+                  key: MODEL_PATH
+            - name: MODEL_URL
+              value: https://raw.githubusercontent.com/lexbrown/credit-scoring/f95a8a354ae34472823a34330f246ea385a495b7/models/credit_scoring.onnx
+            - name: MODEL_SHA256
+              value: 8bb7f070b1c8b45e222b972e736dd51d79bbae3dc3eb80894c538895cdc0aed3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          command: [python, -u, -c]
+          args:
+            - |
+              import hashlib
+              import os
+              from pathlib import Path
+              import urllib.request
+
+              target = Path(os.environ['MODEL_PATH'])
+              expected = os.environ['MODEL_SHA256']
+              if target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == expected:
+                  print('Model already exists and its checksum matches; reusing PVC file.')
+              else:
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  with urllib.request.urlopen(os.environ['MODEL_URL'], timeout=60) as response:
+                      data = response.read(10_000_001)
+                  if hashlib.sha256(data).hexdigest() != expected:
+                      raise RuntimeError('Downloaded model checksum does not match')
+                  temporary = target.with_suffix('.onnx.tmp')
+                  temporary.write_bytes(data)
+                  temporary.chmod(0o644)
+                  temporary.replace(target)
+                  print('Downloaded model to', target, 'bytes:', len(data))
+          volumeMounts:
+            - name: model-data
+              mountPath: /models
+      volumes:
+        - name: model-data
+          persistentVolumeClaim:
+            claimName: inference-data

@@ -1,0 +1,3 @@
+transport: http
+port: 8000
+request: examples/request.json

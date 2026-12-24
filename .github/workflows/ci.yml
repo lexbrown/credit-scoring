@@ -1,17 +1,17 @@
-name: Test, build and publish
+name: HW2 test, build and publish
 
 on:
   push:
-    branches: [main]
+    branches: [hw2]
   pull_request:
-    branches: [main]
+    branches: [hw2]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: credit-scoring-${{ github.ref }}
+  group: credit-scoring-hw2-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -19,6 +19,7 @@ env:
   # if the project lives inside an existing HSE repository.
   PROJECT_DIR: .
   IMAGE_REPOSITORY: credit-scoring
+  IMAGE_VERSION: hw2-1
 
 jobs:
   test-build-publish:
@@ -51,7 +52,7 @@ jobs:
           python -m pip check
 
       - name: Test the API
-        run: python -m pytest -q test_api.py
+        run: python -m pytest -q
 
       - name: Build the image
         run: docker build --platform linux/amd64 -t credit-scoring:ci .
@@ -82,7 +83,7 @@ jobs:
           python smoke_test.py --url http://127.0.0.1:8000
 
       - name: Publish the tested image to Docker Hub
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/hw2'
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -93,20 +94,20 @@ jobs:
           fi
           image="docker.io/${DOCKERHUB_USERNAME}/${IMAGE_REPOSITORY}"
           printf '%s' "$DOCKERHUB_TOKEN" | docker login docker.io --username "$DOCKERHUB_USERNAME" --password-stdin
-          docker tag credit-scoring:ci "$image:sha-$GITHUB_SHA"
-          docker tag credit-scoring:ci "$image:latest"
-          docker push "$image:sha-$GITHUB_SHA"
-          docker push "$image:latest"
+          docker tag credit-scoring:ci "$image:hw2-sha-$GITHUB_SHA"
+          docker tag credit-scoring:ci "$image:$IMAGE_VERSION"
+          docker push "$image:hw2-sha-$GITHUB_SHA"
+          docker push "$image:$IMAGE_VERSION"
 
           # Check that the registry manifest can be pulled without credentials.
           anonymous_config=$(mktemp -d)
-          docker --config "$anonymous_config" pull "$image:sha-$GITHUB_SHA"
+          docker --config "$anonymous_config" pull "$image:hw2-sha-$GITHUB_SHA"
           rm -rf "$anonymous_config"
 
           {
             printf '## Published image\n\n'
-            printf 'Commit image: `%s:sha-%s`\n\n' "$image" "$GITHUB_SHA"
-            printf 'Latest image: `%s:latest`\n\n' "$image"
+            printf 'Commit image: `%s:hw2-sha-%s`\n\n' "$image" "$GITHUB_SHA"
+            printf 'HW2 image: `%s:%s`\n\n' "$image" "$IMAGE_VERSION"
             printf 'Anonymous pull succeeded.\n'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -117,5 +118,5 @@ jobs:
           docker rm -f credit-scoring-ci || true
 
       - name: Log out of Docker Hub
-        if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/hw2'
         run: docker logout docker.io

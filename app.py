@@ -1,8 +1,10 @@
 """Open Inference Protocol V2 HTTP/JSON service for one credit model."""
 
+import asyncio
 import json
 import logging
-from contextlib import asynccontextmanager
+import os
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -15,11 +17,14 @@ from onnx.reference import ReferenceEvaluator
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-MODEL_NAME = "credit-scoring"
-MODEL_VERSION = "1"
-MODEL_PATH = Path(__file__).resolve().parent / "models" / "credit_scoring.onnx"
+MODEL_NAME = os.getenv("MODEL_NAME", "credit-scoring")
+MODEL_VERSION = os.getenv("MODEL_VERSION", "1")
+MODEL_PATH = Path(os.getenv(
+    "MODEL_PATH", str(Path(__file__).resolve().parent / "models" / "credit_scoring.onnx")
+))
 MAX_BATCH = 1024
 PARAM_VALUE = StrictStr | StrictInt | StrictFloat | StrictBool
+logger = logging.getLogger(__name__)
 
 
 class ProtocolObject(BaseModel):
@@ -44,18 +49,56 @@ class InferenceRequest(ProtocolObject):
     outputs: Annotated[list[RequestedOutput], Field(max_length=2)] | None = None
 
 
-@asynccontextmanager
-async def lifespan(app):
+def load_model():
     model = onnx.load(MODEL_PATH)
     onnx.checker.check_model(model)
-    app.state.feature_order = json.loads(
+    feature_order = json.loads(
         {item.key: item.value for item in model.metadata_props}["feature_order"]
     )
-    app.state.session = ReferenceEvaluator(model)
-    # Fail startup if the graph cannot actually execute.
-    app.state.session.run(None, {"features": np.zeros((1, 8), dtype=np.float32)})
-    yield
-    app.state.session = None
+    session = ReferenceEvaluator(model)
+    session.run(None, {"features": np.zeros((1, 8), dtype=np.float32)})
+    return session, feature_order
+
+
+async def try_load_model(application):
+    try:
+        session, feature_order = await asyncio.to_thread(load_model)
+    except Exception as exc:
+        message = f"{type(exc).__name__}: {exc}"
+        if application.state.load_error != message:
+            logger.warning("Model is not ready at %s: %s", MODEL_PATH, message)
+        application.state.load_error = message
+        return False
+    application.state.feature_order = feature_order
+    application.state.load_error = None
+    application.state.session = session
+    logger.info("Loaded model %s from %s", MODEL_NAME, MODEL_PATH)
+    return True
+
+
+async def wait_for_model(application):
+    while not await try_load_model(application):
+        await asyncio.sleep(1)
+
+
+@asynccontextmanager
+async def lifespan(application):
+    application.state.session = None
+    application.state.feature_order = None
+    application.state.load_error = None
+    task = None
+    if not await try_load_model(application):
+        # A PVC can be empty until model-download finishes. Keep health/live
+        # available and readiness false while waiting for the real model file.
+        task = asyncio.create_task(wait_for_model(application))
+    try:
+        yield
+    finally:
+        if task is not None:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+        application.state.session = None
 
 
 app = FastAPI(title="Credit scoring — OIP V2", version="1.0.0", lifespan=lifespan)
@@ -80,9 +123,13 @@ async def internal_error(request, exc):
     return JSONResponse(status_code=500, content={"error": "Internal inference server error"})
 
 
-def require_model(request, model_name, model_version=None):
+def check_model_name(model_name, model_version=None):
     if model_name != MODEL_NAME or model_version not in (None, MODEL_VERSION):
         raise HTTPException(404, "Unknown model or model version")
+
+
+def require_model(request, model_name, model_version=None):
+    check_model_name(model_name, model_version)
     if getattr(request.app.state, "session", None) is None:
         raise HTTPException(503, "Model is not ready")
 
@@ -113,7 +160,7 @@ def model_ready(request: Request, model_name: str, model_version: str | None = N
 @app.get("/v2/models/{model_name}")
 @app.get("/v2/models/{model_name}/versions/{model_version}")
 def model_metadata(request: Request, model_name: str, model_version: str | None = None):
-    require_model(request, model_name, model_version)
+    check_model_name(model_name, model_version)
     return {
         "name": MODEL_NAME, "versions": [MODEL_VERSION], "platform": "onnx_onnxv1",
         "inputs": [{"name": "features", "datatype": "FP32", "shape": [-1, 8]}],
